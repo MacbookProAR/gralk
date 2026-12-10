@@ -136,6 +136,8 @@ async function requestMic() {
   }
 }
 
+let starting = false
+
 async function toggle(setLive, setDetail) {
   if (session) {
     await stop()
@@ -143,7 +145,13 @@ async function toggle(setLive, setDetail) {
     setDetail('Mic off.')
     return
   }
-  setDetail('Asking macOS for the microphone. A prompt may be behind this window.')
+  if (starting) {
+    host.notify({ kind: 'info', message: 'Still waiting on the Mac microphone prompt. Check behind this window.' })
+    return
+  }
+  starting = true
+  setDetail('Asking macOS for the microphone.')
+  host.notify({ kind: 'info', message: 'Asking macOS for the microphone. A prompt may be behind this window.' })
   try {
     const stream = await requestMic()
     setLive(true)
@@ -154,6 +162,8 @@ async function toggle(setLive, setDetail) {
     const message = error instanceof Error ? error.message : 'Gralk failed to start'
     setDetail(message)
     host.notify({ kind: 'error', message })
+  } finally {
+    starting = false
   }
 }
 
