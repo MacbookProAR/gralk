@@ -89,15 +89,43 @@ async function openMicSettings() {
   } catch { /* the message still tells them where */ }
 }
 
+async function withTimeout(promise, ms, message) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function requestMic() {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('This window cannot open the microphone.')
   }
+  const ask = window.hermesDesktop?.requestMicrophoneAccess?.()
+  if (ask) {
+    const allowed = await withTimeout(
+      ask,
+      20000,
+      'The Mac has not answered the microphone prompt. Look behind this window, or allow Hermes under Privacy & Security, Microphone.'
+    )
+    if (allowed === false) {
+      await openMicSettings()
+      throw new Error('Hermes needs the microphone. Allow it in System Settings, then click the mic again.')
+    }
+  }
   try {
-    return await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-      video: false
-    })
+    return await withTimeout(
+      navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        video: false
+      }),
+      8000,
+      'The microphone request is still waiting. Allow Hermes under Privacy & Security, Microphone, then click the mic again.'
+    )
   } catch (error) {
     const name = error && error.name
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
@@ -115,7 +143,7 @@ async function toggle(setLive, setDetail) {
     setDetail('Mic off.')
     return
   }
-  setDetail('Asking for the microphone.')
+  setDetail('Asking macOS for the microphone. A prompt may be behind this window.')
   try {
     const stream = await requestMic()
     setLive(true)
