@@ -151,11 +151,23 @@ async def _health(_request):
 def serve() -> None:
     from aiohttp import web
 
-    app = web.Application()
-    app.router.add_get("/health", _health)
-    app.router.add_get("/ws", _ws_handler)
-    print(f"Gralk relay on {HOST}:{PORT}", flush=True)
-    web.run_app(app, host=HOST, port=PORT, print=None)
+    async def _serve() -> None:
+        app = web.Application()
+        app.router.add_get("/health", _health)
+        app.router.add_get("/ws", _ws_handler)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, HOST, PORT)
+        await site.start()
+        print(f"Gralk relay on {HOST}:{PORT}", flush=True)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await runner.cleanup()
+
+    # AppRunner, not web.run_app: the plugin starts this from a background
+    # thread, and run_app refuses to install signal handlers off the main thread.
+    asyncio.run(_serve())
 
 
 def ensure_started() -> bool:
