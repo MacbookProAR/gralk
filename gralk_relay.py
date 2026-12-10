@@ -23,8 +23,8 @@ SESSION_UPDATE = {
     "session": {
         "type": "realtime",
         "instructions": (
-            "You are Gralk, a voice on this Mac. Speak English, briefly, "
-            "and answer the person you hear."
+            "You only speak text you are explicitly told to read. "
+            "Do not answer the person yourself."
         ),
         "output_modalities": ["audio"],
         "audio": {
@@ -32,7 +32,7 @@ SESSION_UPDATE = {
                 "format": {"type": "audio/pcm", "rate": 24000},
                 "turn_detection": {
                     "type": "server_vad",
-                    "create_response": True,
+                    "create_response": False,
                     "interrupt_response": True,
                 },
                 "transcription": {"model": "grok-transcribe"},

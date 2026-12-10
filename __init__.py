@@ -3,8 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
+from pathlib import Path
 
-from gralk_relay import ensure_started, main as serve_foreground
+def _load_relay():
+    import importlib.util
+    path = Path(__file__).resolve().with_name("gralk_relay.py")
+    spec = importlib.util.spec_from_file_location("gralk_relay", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _setup(parser: argparse.ArgumentParser) -> None:
@@ -16,12 +26,11 @@ def _setup(parser: argparse.ArgumentParser) -> None:
 
 
 def _handle(args: argparse.Namespace) -> None:
+    relay = _load_relay()
     if args.status:
-        from gralk_relay import relay_is_up
-
-        print("up" if relay_is_up() else "down")
+        print("up" if relay.relay_is_up() else "down")
         return
-    serve_foreground()
+    relay.main()
 
 
 def register(ctx) -> None:
@@ -32,4 +41,4 @@ def register(ctx) -> None:
         _handle,
         description="Local relay for the Gralk desktop button. Uses the SuperGrok login.",
     )
-    ensure_started()
+    _load_relay().ensure_started()

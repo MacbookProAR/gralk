@@ -56,7 +56,7 @@ let session = null
 function GralkButton() {
   const [open, setOpen] = useState(false)
   const [label, setLabel] = useState('Gralk')
-  const [detail, setDetail] = useState('The microphone stays in this app. Listen starts the SuperGrok line.')
+  const [detail, setDetail] = useState('Speak, and the words land in this chat. The reply is spoken back.')
   return jsxs(Popover, {
     open,
     onOpenChange: setOpen,
@@ -127,7 +127,7 @@ async function start(setLabel, setDetail) {
   await audio.resume()
   const socket = new WebSocket(RELAY)
   const player = createPlayer(audio)
-  const state = { stream, audio, socket, player, stopped: false, setLabel }
+  const state = { stream, audio, socket, player, stopped: false, setLabel, seen: new Set(), speaking: false }
 
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Gralk relay is not running on this Mac. In Terminal: hermes gralk')), 8000)
@@ -154,6 +154,16 @@ async function start(setLabel, setDetail) {
       setDetail('Heard you.')
     } else if (msg.type === 'response.output_audio_transcript.delta' && msg.delta) {
       setDetail(msg.delta)
+    } else if (msg.type === 'conversation.item.input_audio_transcription.completed') {
+      const text = String(msg.transcript || msg.text || '').trim()
+      if (!text || state.speaking) return
+      const id = msg.item_id || text
+      if (state.seen.has(id)) return
+      state.seen.add(id)
+      showLevel = false
+      submitToChat(text, setDetail)
+    } else if (msg.type === 'response.done' || msg.type === 'response.output_audio.done') {
+      state.speaking = false
     } else if (msg.type === 'relay.error') {
       host.notify({ kind: 'error', message: 'Gralk: ' + (msg.detail || 'failed') })
     } else if (msg.type === 'response.output_audio.delta' && msg.delta) {
@@ -190,8 +200,53 @@ async function start(setLabel, setDetail) {
   mute.connect(audio.destination)
   state.source = source
   state.processor = processor
+  state.offComplete = host.onEvent?.('message.complete', (event) => {
+    const payload = event?.payload || event || {}
+    if (payload.status === 'error') return
+    const text = String(payload.text || '').trim()
+    if (!text) return
+    const active = sessionId()
+    const sid = event?.session_id || payload.session_id
+    if (sid && active && sid !== active) return
+    state.speaking = true
+    setDetail(text.slice(0, 280))
+    speakReply(socket, text)
+  })
   state.setLabel('Live')
   return state
+}
+
+function sessionId() {
+  const atom = host.state?.activeSessionId
+  if (!atom) return ''
+  return typeof atom.get === 'function' ? atom.get() : atom
+}
+
+async function submitToChat(text, setDetail) {
+  const sid = sessionId()
+  if (!sid) {
+    setDetail('No open chat to type into.')
+    return
+  }
+  setDetail('Typing into this chat: ' + text)
+  try {
+    await host.request('prompt.submit', { session_id: sid, text })
+  } catch (error) {
+    setDetail(error instanceof Error ? error.message : 'Could not type into this chat')
+  }
+}
+
+function speakReply(socket, text) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return
+  const spoken = text.replace(/\s+/g, ' ').trim().slice(0, 4000)
+  if (!spoken) return
+  socket.send(JSON.stringify({
+    type: 'response.create',
+    response: {
+      instructions: 'Speak this reply exactly, in a natural voice. Do not add words before or after it.\n\n' + spoken,
+      output_modalities: ['audio']
+    }
+  }))
 }
 
 function createPlayer(audio) {
@@ -227,6 +282,7 @@ async function stop() {
   session = null
   if (!current) return
   current.stopped = true
+  try { current.offComplete?.() } catch { /* already gone */ }
   try { current.processor.disconnect() } catch { /* closed */ }
   try { current.source.disconnect() } catch { /* closed */ }
   current.stream.getTracks().forEach(track => track.stop())

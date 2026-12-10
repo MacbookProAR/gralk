@@ -1,5 +1,5 @@
 name: gralk
-version: 0.1.4
+version: 0.2.0
 manifest_version: 1
 kind: standalone
 description: "Gralk: app microphone to Grok voice on the SuperGrok login."
