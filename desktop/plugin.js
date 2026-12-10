@@ -123,7 +123,7 @@ async function start(setLabel, setDetail) {
     audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
     video: false
   })
-  const audio = new AudioContext({ sampleRate: RATE })
+  const audio = new AudioContext()
   await audio.resume()
   const socket = new WebSocket(RELAY)
   const player = createPlayer(audio)
@@ -146,14 +146,18 @@ async function start(setLabel, setDetail) {
     try { msg = JSON.parse(event.data) } catch { return }
     if (msg.type === 'relay.ready') {
       state.setLabel('Live')
-      setDetail('Listening. Say one short sentence.')
+      setDetail('Listening. Say one short sentence. A level should move, then words should appear here.')
       host.notify({ kind: 'info', message: 'Gralk is listening' })
+    } else if (msg.type === 'input_audio_buffer.speech_started') {
+      showLevel = false
+      player.flush()
+      setDetail('Heard you.')
+    } else if (msg.type === 'response.output_audio_transcript.delta' && msg.delta) {
+      setDetail(msg.delta)
     } else if (msg.type === 'relay.error') {
       host.notify({ kind: 'error', message: 'Gralk: ' + (msg.detail || 'failed') })
     } else if (msg.type === 'response.output_audio.delta' && msg.delta) {
       player.enqueue(base64ToPcm16(msg.delta))
-    } else if (msg.type === 'input_audio_buffer.speech_started') {
-      player.flush()
     }
   })
   socket.addEventListener('close', () => {
@@ -163,10 +167,19 @@ async function start(setLabel, setDetail) {
   const source = audio.createMediaStreamSource(stream)
   const processor = audio.createScriptProcessor(4096, 1, 1)
   const mute = audio.createGain()
-  mute.gain.value = 0
+  mute.gain.value = 0.0001
+  let levelTick = 0
+  let showLevel = true
   processor.onaudioprocess = (event) => {
     if (socket.readyState !== WebSocket.OPEN) return
-    const input = downsample(event.inputBuffer.getChannelData(0), audio.sampleRate)
+    const raw = event.inputBuffer.getChannelData(0)
+    const input = downsample(raw, audio.sampleRate)
+    if (showLevel) {
+      let peak = 0
+      for (let i = 0; i < raw.length; i += 32) peak = Math.max(peak, Math.abs(raw[i]))
+      levelTick += 1
+      if (levelTick % 8 === 0) setDetail(peak > 0.02 ? 'Mic is hot. Keep talking.' : 'Mic is quiet. Speak closer, or check the Mac input.')
+    }
     socket.send(JSON.stringify({
       type: 'input_audio_buffer.append',
       audio: pcm16ToBase64(floatsToPcm16(input))
