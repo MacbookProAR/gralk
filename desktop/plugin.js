@@ -107,21 +107,21 @@ async function requestMic() {
   }
   const ask = window.hermesDesktop?.requestMicrophoneAccess?.()
   if (ask) {
-    const allowed = await withTimeout(
-      ask,
-      20000,
-      'The Mac has not answered the microphone prompt. Look behind this window, or allow Hermes under Privacy & Security, Microphone.'
-    )
-    if (allowed === false) {
-      await openMicSettings()
-      throw new Error('Hermes needs the microphone. Allow it in System Settings, then click the mic again.')
+    try {
+      const allowed = await withTimeout(ask, 1500, 'skip')
+      if (allowed === false) {
+        await openMicSettings()
+        throw new Error('Hermes needs the microphone. Allow it in System Settings, then click the mic again.')
+      }
+    } catch (error) {
+      if (error && error.message !== 'skip') throw error
     }
   }
   try {
     return await withTimeout(
       navigator.mediaDevices.getUserMedia({ audio: true }),
       8000,
-      'The microphone request is still waiting. Allow Hermes under Privacy & Security, Microphone, then click the mic again.'
+      'The microphone did not open. Allow Hermes under Privacy & Security, Microphone, then click the mic again.'
     )
   } catch (error) {
     const name = error && error.name
@@ -147,8 +147,8 @@ async function toggle(setLive, setDetail) {
     return
   }
   starting = true
-  setDetail('Asking macOS for the microphone.')
-  host.notify({ kind: 'info', message: 'Asking macOS for the microphone. A prompt may be behind this window.' })
+  setDetail('Opening the microphone.')
+  host.notify({ kind: 'info', message: 'Opening the microphone.' })
   try {
     const stream = await requestMic()
     setLive(true)
