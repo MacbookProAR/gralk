@@ -105,23 +105,11 @@ async function requestMic() {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('This window cannot open the microphone.')
   }
-  const ask = window.hermesDesktop?.requestMicrophoneAccess?.()
-  if (ask) {
-    try {
-      const allowed = await withTimeout(ask, 1500, 'skip')
-      if (allowed === false) {
-        await openMicSettings()
-        throw new Error('Hermes needs the microphone. Allow it in System Settings, then click the mic again.')
-      }
-    } catch (error) {
-      if (error && error.message !== 'skip') throw error
-    }
-  }
   try {
     return await withTimeout(
       navigator.mediaDevices.getUserMedia({ audio: true }),
-      8000,
-      'The microphone did not open. Allow Hermes under Privacy & Security, Microphone, then click the mic again.'
+      4000,
+      'The microphone did not open. Disconnect Talk if it is on, then click the mic again.'
     )
   } catch (error) {
     const name = error && error.name
