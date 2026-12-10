@@ -1,6 +1,6 @@
-import { cn, haptic, host } from '@hermes/plugin-sdk'
+import { cn, haptic, host, Popover, PopoverContent, PopoverTrigger } from '@hermes/plugin-sdk'
 import { useState } from 'react'
-import { jsx } from 'react/jsx-runtime'
+import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'gralk'
 const RELAY = 'ws://127.0.0.1:8787/ws'
@@ -54,42 +54,71 @@ function floatsToPcm16(input) {
 let session = null
 
 function GralkButton() {
+  const [open, setOpen] = useState(false)
   const [label, setLabel] = useState('Gralk')
-  return jsx('button', {
-    type: 'button',
-    'aria-label': 'Talk to Gralk',
-    className: cn(
-      'inline-flex h-7 items-center rounded-md px-2 text-[0.6875rem]',
-      'text-(--ui-text-secondary) hover:bg-(--chrome-action-hover) hover:text-foreground'
-    ),
-    onClick: () => {
-      haptic('tap')
-      toggle(setLabel)
-    },
-    children: label
+  const [detail, setDetail] = useState('The microphone stays in this app. Listen starts the SuperGrok line.')
+  return jsxs(Popover, {
+    open,
+    onOpenChange: setOpen,
+    children: [
+      jsx(PopoverTrigger, {
+        className: cn(
+          'inline-flex h-7 items-center rounded-md px-2 text-[0.6875rem]',
+          'text-(--ui-text-secondary) hover:bg-(--chrome-action-hover) hover:text-foreground'
+        ),
+        type: 'button',
+        'aria-label': 'Open Gralk',
+        onClick: () => haptic('tap'),
+        children: label
+      }),
+      jsxs(PopoverContent, {
+        side: 'top',
+        align: 'end',
+        'aria-label': 'Gralk',
+        onOpenAutoFocus: event => event.preventDefault(),
+        onFocusOutside: event => event.preventDefault(),
+        children: [
+          jsx('p', { className: 'text-sm font-medium', children: 'Gralk' }),
+          jsx('p', { className: 'mt-1 text-[0.75rem] text-(--ui-text-secondary)', children: detail }),
+          jsx('button', {
+            type: 'button',
+            className: cn(
+              'mt-3 inline-flex h-8 items-center rounded-md px-3 text-[0.75rem]',
+              'bg-(--ui-accent) text-(--ui-accent-foreground)'
+            ),
+            onClick: () => {
+              haptic('tap')
+              toggle(setLabel, setDetail)
+            },
+            children: session ? 'Stop' : 'Listen'
+          })
+        ]
+      })
+    ]
   })
 }
 
-async function toggle(setLabel) {
+async function toggle(setLabel, setDetail) {
   if (session) {
     await stop()
     setLabel('Gralk')
+    setDetail('Stopped. Listen starts it again.')
     return
   }
   setLabel('…')
+  setDetail('Opening the microphone and the SuperGrok line.')
   try {
-    session = await start(setLabel)
+    session = await start(setLabel, setDetail)
   } catch (error) {
     session = null
     setLabel('Gralk')
-    host.notify({
-      kind: 'error',
-      message: error instanceof Error ? error.message : 'Gralk failed to start'
-    })
+    const message = error instanceof Error ? error.message : 'Gralk failed to start'
+    setDetail(message)
+    host.notify({ kind: 'error', message })
   }
 }
 
-async function start(setLabel) {
+async function start(setLabel, setDetail) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
     video: false
@@ -117,6 +146,7 @@ async function start(setLabel) {
     try { msg = JSON.parse(event.data) } catch { return }
     if (msg.type === 'relay.ready') {
       state.setLabel('Live')
+      setDetail('Listening. Say one short sentence.')
       host.notify({ kind: 'info', message: 'Gralk is listening' })
     } else if (msg.type === 'relay.error') {
       host.notify({ kind: 'error', message: 'Gralk: ' + (msg.detail || 'failed') })
