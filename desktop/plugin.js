@@ -1,6 +1,6 @@
-import { cn, haptic, host, Popover, PopoverContent, PopoverTrigger } from '@hermes/plugin-sdk'
+import { cn, Codicon, haptic, host } from '@hermes/plugin-sdk'
 import { useState } from 'react'
-import { jsx, jsxs } from 'react/jsx-runtime'
+import { jsx } from 'react/jsx-runtime'
 
 const ID = 'gralk'
 const RELAY = 'ws://127.0.0.1:8787/ws'
@@ -53,81 +53,88 @@ function floatsToPcm16(input) {
 
 let session = null
 
+function ensureMicStyle() {
+  if (document.getElementById('gralk-mic-style')) return
+  const style = document.createElement('style')
+  style.id = 'gralk-mic-style'
+  style.textContent = '@keyframes gralk-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ui-accent) 70%,transparent)}100%{box-shadow:0 0 0 9px transparent}}.gralk-live{animation:gralk-pulse 1.1s ease-out infinite;color:var(--ui-accent)}'
+  document.head.appendChild(style)
+}
+
 function GralkButton() {
-  const [open, setOpen] = useState(false)
-  const [label, setLabel] = useState('Gralk')
-  const [detail, setDetail] = useState('Speak, and the words land in this chat. The reply is spoken back.')
-  return jsxs(Popover, {
-    open,
-    onOpenChange: setOpen,
-    children: [
-      jsx(PopoverTrigger, {
-        className: cn(
-          'inline-flex h-7 items-center rounded-md px-2 text-[0.6875rem]',
-          'text-(--ui-text-secondary) hover:bg-(--chrome-action-hover) hover:text-foreground'
-        ),
-        type: 'button',
-        'aria-label': 'Open Gralk',
-        onClick: () => haptic('tap'),
-        children: label
-      }),
-      jsxs(PopoverContent, {
-        side: 'top',
-        align: 'end',
-        'aria-label': 'Gralk',
-        onOpenAutoFocus: event => event.preventDefault(),
-        onFocusOutside: event => event.preventDefault(),
-        children: [
-          jsx('p', { className: 'text-sm font-medium', children: 'Gralk' }),
-          jsx('p', { className: 'mt-1 text-[0.75rem] text-(--ui-text-secondary)', children: detail }),
-          jsx('button', {
-            type: 'button',
-            className: cn(
-              'mt-3 inline-flex h-8 items-center rounded-md px-3 text-[0.75rem]',
-              'bg-(--ui-accent) text-(--ui-accent-foreground)'
-            ),
-            onClick: () => {
-              haptic('tap')
-              toggle(setLabel, setDetail)
-            },
-            children: session ? 'Stop' : 'Listen'
-          })
-        ]
-      })
-    ]
+  const [live, setLive] = useState(false)
+  const [detail, setDetail] = useState('Click the mic. Your words land in this chat.')
+  ensureMicStyle()
+  return jsx('button', {
+    type: 'button',
+    'aria-label': live ? 'Stop Gralk microphone' : 'Start Gralk microphone',
+    title: detail,
+    className: cn(
+      'inline-flex h-7 w-7 items-center justify-center rounded-full',
+      'text-(--ui-text-secondary) hover:bg-(--chrome-action-hover) hover:text-foreground',
+      live && 'gralk-live'
+    ),
+    onClick: () => {
+      haptic('tap')
+      toggle(setLive, setDetail)
+    },
+    children: jsx(Codicon, { name: 'mic' })
   })
 }
 
-async function toggle(setLabel, setDetail) {
+async function openMicSettings() {
+  const url = 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone'
+  try {
+    await window.hermesDesktop?.openExternal?.(url)
+  } catch { /* the message still tells them where */ }
+}
+
+async function requestMic() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('This window cannot open the microphone.')
+  }
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+      video: false
+    })
+  } catch (error) {
+    const name = error && error.name
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+      await openMicSettings()
+      throw new Error('Hermes needs the microphone. Allow it in System Settings, then click the mic again.')
+    }
+    throw error
+  }
+}
+
+async function toggle(setLive, setDetail) {
   if (session) {
     await stop()
-    setLabel('Gralk')
-    setDetail('Stopped. Listen starts it again.')
+    setLive(false)
+    setDetail('Mic off.')
     return
   }
-  setLabel('…')
-  setDetail('Opening the microphone and the SuperGrok line.')
+  setDetail('Asking for the microphone.')
   try {
-    session = await start(setLabel, setDetail)
+    const stream = await requestMic()
+    setLive(true)
+    session = await start(stream, setLive, setDetail)
   } catch (error) {
     session = null
-    setLabel('Gralk')
+    setLive(false)
     const message = error instanceof Error ? error.message : 'Gralk failed to start'
     setDetail(message)
     host.notify({ kind: 'error', message })
   }
 }
 
-async function start(setLabel, setDetail) {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-    video: false
-  })
+async function start(stream, setLive, setDetail) {
   const audio = new AudioContext()
   await audio.resume()
   const socket = new WebSocket(RELAY)
   const player = createPlayer(audio)
-  const state = { stream, audio, socket, player, stopped: false, setLabel, seen: new Set(), speaking: false }
+  const state = { stream, audio, socket, player, stopped: false, setLive, seen: new Set(), speaking: false }
 
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Gralk relay is not running on this Mac. In Terminal: hermes gralk')), 8000)
@@ -145,7 +152,7 @@ async function start(setLabel, setDetail) {
     let msg
     try { msg = JSON.parse(event.data) } catch { return }
     if (msg.type === 'relay.ready') {
-      state.setLabel('Live')
+      state.setLive(true)
       setDetail('Listening. Say one short sentence. A level should move, then words should appear here.')
       host.notify({ kind: 'info', message: 'Gralk is listening' })
     } else if (msg.type === 'input_audio_buffer.speech_started') {
@@ -171,7 +178,7 @@ async function start(setLabel, setDetail) {
     }
   })
   socket.addEventListener('close', () => {
-    if (!state.stopped) state.setLabel('Gralk')
+    if (!state.stopped) state.setLive(false)
   })
 
   const source = audio.createMediaStreamSource(stream)
@@ -212,7 +219,7 @@ async function start(setLabel, setDetail) {
     setDetail(text.slice(0, 280))
     speakReply(socket, text)
   })
-  state.setLabel('Live')
+  state.setLive(true)
   return state
 }
 
