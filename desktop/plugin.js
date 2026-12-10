@@ -201,22 +201,7 @@ export default {
       id: 'gralk',
       area: 'composer.actions',
       order: 46,
-      render: () => jsx(GralkButton)
-    })
-    ctx.register({
-      id: 'gralk-topbar',
-      area: 'titleBar.tools.right',
-      order: 46,
-      data: {
-        id: ID,
-        label: 'Gralk',
-        title: 'Talk to Gralk',
-        onSelect: () => {
-          const button = document.querySelector('[aria-label="Talk to Gralk"]')
-          if (button) button.click()
-          else host.notify({ kind: 'info', message: 'Gralk is beside the composer' })
-        }
-      }
+      render: () => jsx(GralkButton, {})
     })
   }
 }
