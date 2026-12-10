@@ -1,0 +1,16 @@
+[project]
+name = "gralk"
+version = "0.1.0"
+description = "App microphone to Grok voice on the SuperGrok login."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Jordan Lambert" }]
+dependencies = ["aiohttp>=3.9,<4"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["gralk_relay"]

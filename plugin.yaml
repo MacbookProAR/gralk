@@ -1,0 +1,11 @@
+name: gralk
+version: 0.1.0
+manifest_version: 1
+kind: standalone
+description: "Gralk: app microphone to Grok voice on the SuperGrok login."
+author: Jordan Lambert
+license: MIT
+homepage: https://github.com/MacbookProAR/gralk
+requires_hermes: ">=0.23.0"
+python_dependencies:
+  - aiohttp>=3.9,<4
