@@ -119,10 +119,7 @@ async function requestMic() {
   }
   try {
     return await withTimeout(
-      navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-        video: false
-      }),
+      navigator.mediaDevices.getUserMedia({ audio: true }),
       8000,
       'The microphone request is still waiting. Allow Hermes under Privacy & Security, Microphone, then click the mic again.'
     )
@@ -194,7 +191,7 @@ async function start(stream, setLive, setDetail) {
       setDetail('Listening. Say one short sentence. A level should move, then words should appear here.')
       host.notify({ kind: 'info', message: 'Gralk is listening' })
     } else if (msg.type === 'input_audio_buffer.speech_started') {
-      showLevel = false
+      if (state.level) state.level.show = false
       player.flush()
       setDetail('Heard you.')
     } else if (msg.type === 'response.output_audio_transcript.delta' && msg.delta) {
@@ -205,7 +202,7 @@ async function start(stream, setLive, setDetail) {
       const id = msg.item_id || text
       if (state.seen.has(id)) return
       state.seen.add(id)
-      showLevel = false
+      if (state.level) state.level.show = false
       submitToChat(text, setDetail)
     } else if (msg.type === 'response.done' || msg.type === 'response.output_audio.done') {
       state.speaking = false
@@ -219,32 +216,7 @@ async function start(stream, setLive, setDetail) {
     if (!state.stopped) state.setLive(false)
   })
 
-  const source = audio.createMediaStreamSource(stream)
-  const processor = audio.createScriptProcessor(4096, 1, 1)
-  const mute = audio.createGain()
-  mute.gain.value = 0.0001
-  let levelTick = 0
-  let showLevel = true
-  processor.onaudioprocess = (event) => {
-    if (socket.readyState !== WebSocket.OPEN) return
-    const raw = event.inputBuffer.getChannelData(0)
-    const input = downsample(raw, audio.sampleRate)
-    if (showLevel) {
-      let peak = 0
-      for (let i = 0; i < raw.length; i += 32) peak = Math.max(peak, Math.abs(raw[i]))
-      levelTick += 1
-      if (levelTick % 8 === 0) setDetail(peak > 0.02 ? 'Mic is hot. Keep talking.' : 'Mic is quiet. Speak closer, or check the Mac input.')
-    }
-    socket.send(JSON.stringify({
-      type: 'input_audio_buffer.append',
-      audio: pcm16ToBase64(floatsToPcm16(input))
-    }))
-  }
-  source.connect(processor)
-  processor.connect(mute)
-  mute.connect(audio.destination)
-  state.source = source
-  state.processor = processor
+  await pumpMic(stream, socket, audio, setDetail, state)
   state.offComplete = host.onEvent?.('message.complete', (event) => {
     const payload = event?.payload || event || {}
     if (payload.status === 'error') return
@@ -259,6 +231,61 @@ async function start(stream, setLive, setDetail) {
   })
   state.setLive(true)
   return state
+}
+
+function sendMic(socket, raw, rate, setDetail, level) {
+  if (socket.readyState !== WebSocket.OPEN) return
+  const input = downsample(raw, rate)
+  level.tick += 1
+  if (level.show && level.tick % 8 === 0) {
+    let peak = 0
+    for (let i = 0; i < raw.length; i += 32) peak = Math.max(peak, Math.abs(raw[i]))
+    setDetail(peak > 0.02 ? 'Mic is hot. Keep talking.' : 'Mic is quiet. Speak closer to the Air.')
+  }
+  socket.send(JSON.stringify({
+    type: 'input_audio_buffer.append',
+    audio: pcm16ToBase64(floatsToPcm16(input))
+  }))
+}
+
+async function pumpMic(stream, socket, audio, setDetail, state) {
+  const track = stream.getAudioTracks()[0]
+  const level = { show: true, tick: 0 }
+  state.level = level
+  if (track && window.MediaStreamTrackProcessor) {
+    const reader = new MediaStreamTrackProcessor({ track }).readable.getReader()
+    state.reader = reader
+    const pull = async () => {
+      while (!state.stopped) {
+        const { value, done } = await reader.read()
+        if (done || !value) break
+        try {
+          const frames = value.numberOfFrames || 0
+          const copy = new Float32Array(frames)
+          value.copyTo(copy, { planeIndex: 0, format: 'f32' })
+          sendMic(socket, copy, value.sampleRate || 48000, setDetail, level)
+        } catch {
+          /* a bad frame should not kill the mic */
+        } finally {
+          value.close?.()
+        }
+      }
+    }
+    pull()
+    return
+  }
+  const source = audio.createMediaStreamSource(stream)
+  const processor = audio.createScriptProcessor(4096, 1, 1)
+  const mute = audio.createGain()
+  mute.gain.value = 0.0001
+  processor.onaudioprocess = (event) => {
+    sendMic(socket, event.inputBuffer.getChannelData(0), audio.sampleRate, setDetail, level)
+  }
+  source.connect(processor)
+  processor.connect(mute)
+  mute.connect(audio.destination)
+  state.source = source
+  state.processor = processor
 }
 
 function sessionId() {
@@ -328,7 +355,8 @@ async function stop() {
   if (!current) return
   current.stopped = true
   try { current.offComplete?.() } catch { /* already gone */ }
-  try { current.processor.disconnect() } catch { /* closed */ }
+  try { current.reader?.cancel() } catch { /* closed */ }
+  try { current.processor?.disconnect() } catch { /* closed */ }
   try { current.source.disconnect() } catch { /* closed */ }
   current.stream.getTracks().forEach(track => track.stop())
   current.player.flush()
